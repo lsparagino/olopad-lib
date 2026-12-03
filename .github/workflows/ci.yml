@@ -25,3 +25,11 @@ jobs:
 
       - name: Build @olopad/ngx-consent
         run: npm run build -w packages/ngx-consent
+
+      - name: Test and build @olopad/sdi
+        run: |
+          # The lockfile is made on Windows: it lists only Rollup's Windows binaries, and vitest needs Linux's.
+          npm install --no-save "@rollup/rollup-linux-x64-gnu@$(node -p "require('rollup/package.json').version")"
+          npm run typecheck -w packages/sdi
+          npm test -w packages/sdi
+          npm run build -w packages/sdi

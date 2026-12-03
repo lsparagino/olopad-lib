@@ -22,7 +22,7 @@
 
 param(
   [Parameter(Mandatory, Position = 0)]
-  [ValidateSet('ngx-consent', 'cdk-cognito-branding', 'consent-setup', 'style', 'olotype')]
+  [ValidateSet('ngx-consent', 'cdk-cognito-branding', 'consent-setup', 'style', 'olotype', 'sdi')]
   [string]$Package,
 
   [Parameter(Position = 1)]

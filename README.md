@@ -10,6 +10,7 @@ Reusable npm packages for the OloPad ecosystem.
 | [`@olopad/cdk-cognito-branding`](./packages/cdk-cognito-branding/) | AWS CDK construct for Cognito managed login branding |
 | [`@olopad/consent-setup`](./packages/consent-setup/) | CLI tool to automate GTM + GA4 setup with Consent Mode v2 |
 | [`@olopad/style`](./packages/style/) | OloPad design system: CSS tokens, base styles, animations, brand assets, webmanifest template |
+| [`@olopad/sdi`](./packages/sdi/) | Italian e-invoices (FatturaPA) to SdI through an intermediary: provider interface, Fattura Elettronica API client, never-send-twice checks |
 
 ## Development
 
