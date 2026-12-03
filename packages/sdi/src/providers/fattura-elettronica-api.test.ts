@@ -15,6 +15,7 @@ import { describe, expect, it } from 'vitest';
 import { CLIENT_VAT, OTHER_CLIENT_VAT, SUPPLIER_VAT, invoiceXml } from '../fixtures.js';
 import { recordingLogger } from '../testing.js';
 import { transmittedInvoice } from '../compare.js';
+import { earlierSends } from '../lookup.js';
 import { SdiProviderError, credentialSecrets, guardedClient, withoutCredentials, type SdiInvoice, type SdiProviderAnswer, type SdiEnvironment } from '../provider.js';
 import { FAKE_CREDENTIALS, OTHER_CREDENTIALS, p7mOf, providerRewrite } from '../testing.js';
 import { FEA_ENDPOINTS, FEA_ROUTES, fatturaElettronicaApi, feaRecordEnvironment, isFeaClientId, isFeaClientSecret } from './fattura-elettronica-api.js';
@@ -52,6 +53,8 @@ const LIST_PARAMETERS = [
 ];
 const NUMBER = '12/2026';
 const DATE = '2026-11-17';
+/** Another company of the same account (made up): its sends are listed with the supplier's unless filtered. */
+const OTHER_COMPANY_VAT = '02222222222';
 const XML = invoiceXml({ number: NUMBER, date: DATE });
 const XML_BYTES = new TextEncoder().encode(XML);
 /** SdI's identifier of a transmission (an integer in the spec). */
@@ -87,6 +90,8 @@ interface RowOptions {
   updated?: string;
   /** Its `test` flag (live, 2026-11-18: "1" on every record of the test endpoint); null for none. */
   test?: string | null;
+  /** The account's company it is filed under (its partita_iva): a transmission's sender, a received invoice's recipient. */
+  company?: string;
 }
 
 /**
@@ -100,11 +105,13 @@ function row(o: RowOptions): Row {
   const number = o.number ?? NUMBER;
   const date = o.date ?? DATE;
   const received = o.ricezione === 1;
+  const company = o.company ?? SUPPLIER_VAT;
   return {
     ricezione: received ? 1 : 0,
     id: o.id,
-    // "P.IVA dell'azienda destinataria": the company of the account that receives it.
-    ...(received ? { partita_iva: SUPPLIER_VAT } : {}),
+    // "P.IVA dell'azienda destinataria": the company of the account that receives it. Live
+    // (2026-12-03), every row of the list carries one, a transmission's too: here, the company it is filed under.
+    partita_iva: company,
     sdi_fattura_base64: Buffer.from(xml, 'utf8').toString('base64'),
     sdi_fattura_xml: xml,
     sdi_identificativo: o.sdiId === undefined ? SDI_ID : o.sdiId,
@@ -117,8 +124,8 @@ function row(o: RowOptions): Row {
     numero_documento: number,
     data_documento: date,
     dati_documento: {
-      mittente: { PartitaIVA: received ? OTHER_CLIENT_VAT : SUPPLIER_VAT, Denominazione: received ? 'FORNITORE ESEMPIO SRL' : 'ESEMPIO SRL' },
-      destinatario: { PartitaIVA: received ? SUPPLIER_VAT : CLIENT_VAT, Denominazione: received ? 'ESEMPIO SRL' : 'CLIENTE ESEMPIO SRL' },
+      mittente: { PartitaIVA: received ? OTHER_CLIENT_VAT : company, Denominazione: received ? 'FORNITORE ESEMPIO SRL' : 'ESEMPIO SRL' },
+      destinatario: { PartitaIVA: received ? company : CLIENT_VAT, Denominazione: received ? 'ESEMPIO SRL' : 'CLIENTE ESEMPIO SRL' },
       documento: { tipo: 'FATT', Data: date, Numero: number },
       righe: [{ Descrizione: 'Consulenza', PrezzoUnitario: '1000.00', AliquotaIVA: 0 }],
       num_allegati: 0,
@@ -178,6 +185,8 @@ class FakeItala {
   pageThenFilter = false;
   /** The number each record has in ITALA's own store, which its filter reads (whatever its JSON restates). */
   private readonly numbers = new WeakMap<Row, string>();
+  /** The account's company each record is filed under in ITALA's store, which its partita_iva filter reads. */
+  private readonly companies = new WeakMap<Row, string>();
   private nextId = 4101;
   private readonly queued = new Map<string, Reply[]>();
 
@@ -195,6 +204,7 @@ class FakeItala {
     this.nextId = Math.max(this.nextId, id + 1);
     const r = row({ ...o, id, test: o.test === undefined ? (env === 'SANDBOX' ? '1' : '0') : o.test });
     this.numbers.set(r, o.number ?? NUMBER);
+    this.companies.set(r, o.company ?? SUPPLIER_VAT);
     this.rows[env].push(r);
     return r;
   }
@@ -252,7 +262,9 @@ class FakeItala {
     if (req.headers['content-type'] !== 'application/xml') return json(400, { error: 'Content-Type non valido' });
     const xml = req.body?.toString('utf8') ?? '';
     if (!xml.includes('<FatturaElettronicaBody>')) return json(400, { error: 'XML della fattura non valido' });
-    const r = this.add(env, { xml: providerRewrite(xml), state: this.sendState.state, sdiId: this.sendState.sdiId, message: this.sendState.message, ...documentOf(xml) });
+    // Filed under the account's company that is its supplier (CedentePrestatore's IdCodice).
+    const company = /<CedentePrestatore>.*?<IdCodice>([^<]*)<\/IdCodice>/s.exec(xml)?.[1];
+    const r = this.add(env, { xml: providerRewrite(xml), state: this.sendState.state, sdiId: this.sendState.sdiId, message: this.sendState.message, ...documentOf(xml), ...(company ? { company } : {}) });
     return json(200, sentAnswer(r), auth);
   }
 
@@ -263,11 +275,12 @@ class FakeItala {
     const page = this.ignorePage ? 1 : Number(q.get('page') ?? '1');
     if (!Number.isInteger(perPage) || perPage < 1 || perPage > 1000 || !Number.isInteger(page) || page < 1) return json(400, { error: 'Parametri di paginazione non validi' });
     let rows = this.rows[env];
+    const company = q.get('partita_iva');
     if (this.pageThenFilter) {
       const from = (page - 1) * perPage;
       const slice = rows.slice(from, from + perPage);
       const n = q.get('numero_documento');
-      const shown = slice.filter((r) => (q.get('solo_trasmissioni') !== 'true' || r.ricezione === 0) && (n === null || this.numbers.get(r) === n));
+      const shown = slice.filter((r) => (q.get('solo_trasmissioni') !== 'true' || r.ricezione === 0) && (n === null || this.numbers.get(r) === n) && (company === null || this.companies.get(r) === company));
       if (rows.length <= from + perPage) return json(200, shown, auth);
       const next = new URL(req.url);
       next.searchParams.set('page', String(page + 1));
@@ -279,6 +292,8 @@ class FakeItala {
       if (q.get('solo_ricezioni') === 'true') rows = rows.filter((r) => r.ricezione === 1);
       const n = q.get('numero_documento');
       if (n !== null) rows = rows.filter((r) => this.numbers.get(r) === n);
+      // "Filtra per P.IVA dell'azienda": live (2026-12-03), the digits alone, no IT.
+      if (company !== null) rows = rows.filter((r) => this.companies.get(r) === company);
     }
     const start = (page - 1) * perPage;
     if (rows.length <= start + perPage || !this.linkHeader) return json(200, rows.slice(start, start + perPage), auth);
@@ -743,7 +758,7 @@ describe('get: GET /fatture/{id}', () => {
 });
 
 describe("find: GET /fatture, the account's transmissions of one number", () => {
-  it("asks for the transmissions of exactly that number (solo_trasmissioni, numero_documento, per_page: the spec's parameters) and reads each", async () => {
+  it("asks for the supplier's transmissions of exactly that number (solo_trasmissioni, partita_iva, numero_documento, per_page: the spec's parameters) and reads each", async () => {
     const fake = new FakeItala();
     fake.add('SANDBOX', { id: 4101, state: 'ERRO', sdiId: SDI_ID, message: '00200 File non conforme al formato' });
     fake.add('SANDBOX', { id: 4102, state: 'CONS' });
@@ -756,8 +771,8 @@ describe("find: GET /fatture, the account's transmissions of one number", () => 
       ['4102', 'outgoing', NUMBER, DATE, SUPPLIER_VAT, 'DELIVERED', false],
     ]);
     const [req] = fake.calls('GET /fatture');
-    expect(Object.fromEntries(req!.query)).toEqual({ solo_trasmissioni: 'true', numero_documento: NUMBER, per_page: '100' });
-    expect(req!.query).toHaveLength(3);
+    expect(Object.fromEntries(req!.query)).toEqual({ solo_trasmissioni: 'true', partita_iva: SUPPLIER_VAT, numero_documento: NUMBER, per_page: '100' });
+    expect(req!.query).toHaveLength(4);
     expect(req!.url).toContain('numero_documento=12%2F2026');
     for (const [k] of req!.query) expect(LIST_PARAMETERS).toContain(k);
     // Every transmission, read or not: never only the unread updates.
@@ -772,6 +787,35 @@ describe("find: GET /fatture, the account's transmissions of one number", () => 
     fake.add('SANDBOX', { id: 4102 });
     const { client } = setup({ fake });
     expect((await client.find(find)).map((i) => [i.id, i.direction])).toEqual([['4102', 'outgoing']]);
+  });
+
+  it("on an account with several companies, asks for the supplier's only (partita_iva, its 11 digits, no IT: seen live); a server that ignores the filter changes nothing, the lookup leaves the other company's out", async () => {
+    // Live (test endpoint, 2026-12-03): two companies, two transmissions each; 4 rows without the filter, that company's 2 with it.
+    const fake = new FakeItala();
+    const otherXml = XML.replace(`<IdCodice>${SUPPLIER_VAT}</IdCodice>`, `<IdCodice>${OTHER_COMPANY_VAT}</IdCodice>`);
+    fake.add('SANDBOX', { id: 4101, state: 'ERRO', sdiId: SDI_ID, message: '00200 File non conforme al formato' });
+    fake.add('SANDBOX', { id: 4102, company: OTHER_COMPANY_VAT, xml: otherXml, state: 'CONS' });
+    fake.add('SANDBOX', { id: 4103, state: 'CONS' });
+    fake.add('SANDBOX', { id: 4104, company: OTHER_COMPANY_VAT, xml: otherXml, state: 'INVI' });
+    const { client } = setup({ fake });
+    expect((await client.find(find)).map((i) => [i.id, i.fiscalId])).toEqual([
+      ['4101', SUPPLIER_VAT],
+      ['4103', SUPPLIER_VAT],
+    ]);
+    expect((await client.find({ fiscalId: OTHER_COMPANY_VAT, number: NUMBER })).map((i) => [i.id, i.fiscalId])).toEqual([
+      ['4102', OTHER_COMPANY_VAT],
+      ['4104', OTHER_COMPANY_VAT],
+    ]);
+    expect(fake.calls('GET /fatture').map((r) => new URLSearchParams(r.query).getAll('partita_iva'))).toEqual([[SUPPLIER_VAT], [OTHER_COMPANY_VAT]]);
+
+    // A server that ignores it lists every company's: find leaves them to the lookup, which keeps the supplier's.
+    const unfiltered = new FakeItala();
+    unfiltered.ignoreFilters = true;
+    for (const r of fake.rows.SANDBOX) unfiltered.rows.SANDBOX.push(r);
+    const listed = await setup({ fake: unfiltered }).client.find(find);
+    expect(listed.map((i) => i.id)).toEqual(['4101', '4102', '4103', '4104']);
+    expect(earlierSends(listed, { fiscalId: SUPPLIER_VAT, number: NUMBER, date: DATE }).map((i) => i.id)).toEqual(['4103']);
+    expect(earlierSends(listed, { fiscalId: SUPPLIER_VAT, number: NUMBER, date: DATE }, { keepRefused: true }).map((i) => i.id)).toEqual(['4101', '4103']);
   });
 
   /** A row without the XML it carries (sdi_fattura_xml, sdi_fattura_base64): only its fields say what it is. */
@@ -850,11 +894,15 @@ describe("find: GET /fatture, the account's transmissions of one number", () => 
     expect(fake.calls('GET /fatture')).toHaveLength(4);
   });
 
-  it('refuses, before any request, a fiscal id that is not 11 digits or a number that is not one', async () => {
+  it('refuses, before any request, a fiscal id that is not 11 digits (never a partita_iva of another form, nor a list without one) or a number that is not one', async () => {
     const { client, fake } = setup();
     const queries = [
       { fiscalId: `IT${SUPPLIER_VAT}`, number: NUMBER },
       { fiscalId: '123', number: NUMBER },
+      { fiscalId: '', number: NUMBER },
+      { fiscalId: ` ${SUPPLIER_VAT}`, number: NUMBER },
+      { fiscalId: `${SUPPLIER_VAT}0`, number: NUMBER },
+      { fiscalId: `${SUPPLIER_VAT}\r\n`, number: NUMBER },
       { fiscalId: SUPPLIER_VAT, number: '' },
       { fiscalId: SUPPLIER_VAT, number: '1'.repeat(21) },
       { fiscalId: SUPPLIER_VAT, number: `${NUMBER}\r\n` },

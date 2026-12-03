@@ -8,7 +8,7 @@
 // The endpoints are constants: no env or config overrides them (tests inject fetch). Each request is
 // checked against FEA_ROUTES before it leaves:
 //
-//   GET  /fatture          transmissions and received invoices; query keys solo_trasmissioni, numero_documento, per_page, page
+//   GET  /fatture          transmissions and received invoices; query keys solo_trasmissioni, partita_iva, numero_documento, per_page, page
 //   GET  /fatture/{id}     one of them (for a transmission: its state, and the XML transmitted when it gives it)
 //   POST /fatture          send one: the raw XML (Content-Type application/xml)
 //
@@ -47,6 +47,17 @@
 // no zone (read as Europe/Rome's); its creation time (`data`) isn't read (createdAt stays absent); its ids
 // are integers, taken as increasing (not in its description: the order of your own several
 // POSTs falls back on it). Its words go in remoteMessage and sdiMessage only (../provider.ts).
+//
+// An account may hold several companies, and its list is all of theirs: find asks for the supplier's
+// only, partita_iva its 11 digits (the spec: "Filtra per P.IVA dell'azienda (utile in scenari
+// multi-azienda)"). Seen 2026-12-03 on the test endpoint, an account with two companies: 4
+// transmissions without it, the 2 of that company with it (its digits, no IT), and every row of the
+// list carrying a partita_iva. An earlier send of the same supplier is taken to be filed under its
+// VAT number and kept in, as it was there; what else the filter would leave out it doesn't say (a
+// row filed under no company, say), and production hasn't been seen filtering. Rows naming another
+// sender are still left to the lookup (earlierSends): a server that ignores the filter changes
+// nothing. A row's own partita_iva is never read as its sender: the spec names it the receiving
+// company's.
 
 import { isRealDate as isDateString, zonedWallTimeToEpoch } from '../dates.js';
 import { cleanText } from '../text.js';
@@ -61,7 +72,7 @@ export const FEA_ENDPOINTS: Readonly<Record<SdiEnvironment, string>> = Object.fr
 
 /** Every call the client may make; anything else is refused before any request. */
 export const FEA_ROUTES: readonly { method: 'GET' | 'POST'; path: RegExp; query: readonly string[] }[] = [
-  { method: 'GET', path: /^\/fatture$/, query: ['solo_trasmissioni', 'numero_documento', 'per_page', 'page'] },
+  { method: 'GET', path: /^\/fatture$/, query: ['solo_trasmissioni', 'partita_iva', 'numero_documento', 'per_page', 'page'] },
   { method: 'GET', path: /^\/fatture\/\d{1,18}$/, query: [] },
   { method: 'POST', path: /^\/fatture$/, query: [] },
 ];
@@ -367,7 +378,8 @@ class FeaClient implements SdiProvider {
   }
 
   /**
-   * The account's transmissions with this number, every page of them, up to FEA_LIST_MAX_PAGES: more
+   * The supplier's transmissions with this number (partita_iva: the account's company of that VAT
+   * number, see the header), every page of them, up to FEA_LIST_MAX_PAGES: more
    * is 'unavailable'. Its guide ends a list at an empty page and names Link: rel="next" as another
    * way to tell. So the list ends only where both agree: a short (or empty) page without a Link.
    * A full page is followed without one, and a Link is followed even from an empty page. One invoice per id, whatever pages repeat; a page of nothing
@@ -384,6 +396,8 @@ class FeaClient implements SdiProvider {
     for (let page = 1; ; page++) {
       const query: [string, string][] = [
         ['solo_trasmissioni', 'true'],
+        // The 11 digits checked above: never a filter of another form, never none.
+        ['partita_iva', q.fiscalId],
         ['numero_documento', q.number],
         ['per_page', String(FEA_LIST_LIMIT)],
         ...(page > 1 ? [['page', String(page)] as [string, string]] : []),
