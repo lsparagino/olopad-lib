@@ -8,34 +8,16 @@
     "url": "https://github.com/lsparagino/olopad-lib",
     "directory": "packages/sdi"
   },
-  "keywords": [
-    "fatturapa",
-    "fattura elettronica",
-    "sdi",
-    "e-invoicing",
-    "italy"
-  ],
+  "keywords": ["fatturapa", "fattura elettronica", "sdi", "e-invoicing", "italy"],
   "type": "module",
-  "engines": {
-    "node": ">=20"
-  },
+  "engines": { "node": ">=20" },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
-    },
-    "./testing": {
-      "types": "./dist/testing.d.ts",
-      "import": "./dist/testing.js"
-    }
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./testing": { "types": "./dist/testing.d.ts", "import": "./dist/testing.js" }
   },
-  "files": [
-    "dist",
-    "!dist/**/*.test.*",
-    "!dist/fixtures.*"
-  ],
+  "files": ["dist", "!dist/**/*.test.*", "!dist/fixtures.*"],
   "sideEffects": false,
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
