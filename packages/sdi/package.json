@@ -1,6 +1,6 @@
 {
   "name": "@olopad/sdi",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Send Italian e-invoices (FatturaPA) to SdI through an accredited intermediary: a provider interface, the Fattura Elettronica API client, a FatturaPA reader and the checks that keep an invoice from going out twice",
   "license": "MIT",
   "repository": {
@@ -8,16 +8,34 @@
     "url": "https://github.com/lsparagino/olopad-lib",
     "directory": "packages/sdi"
   },
-  "keywords": ["fatturapa", "fattura elettronica", "sdi", "e-invoicing", "italy"],
+  "keywords": [
+    "fatturapa",
+    "fattura elettronica",
+    "sdi",
+    "e-invoicing",
+    "italy"
+  ],
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
-    "./testing": { "types": "./dist/testing.d.ts", "import": "./dist/testing.js" }
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js"
+    }
   },
-  "files": ["dist", "!dist/**/*.test.*", "!dist/fixtures.*"],
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/fixtures.*"
+  ],
   "sideEffects": false,
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
